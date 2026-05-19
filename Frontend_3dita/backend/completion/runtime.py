@@ -10,6 +10,8 @@ except ImportError:  # pragma: no cover - runtime dependency
 from .merge import merge_observed_and_completed
 from .pointr_adapter import PoinTrAdapter
 
+_POINTR_ADAPTER: PoinTrAdapter | None = None
+
 
 def _copy_cloud(point_cloud):
     copied = o3d.geometry.PointCloud()
@@ -19,6 +21,13 @@ def _copy_cloud(point_cloud):
     if point_cloud.has_normals():
         copied.normals = o3d.utility.Vector3dVector(point_cloud.normals)
     return copied
+
+
+def _get_pointr_adapter() -> PoinTrAdapter:
+    global _POINTR_ADAPTER
+    if _POINTR_ADAPTER is None:
+        _POINTR_ADAPTER = PoinTrAdapter()
+    return _POINTR_ADAPTER
 
 
 def complete_point_cloud(point_cloud, reconstruction_mode: str, profile: str, params: Dict[str, Any]):
@@ -33,7 +42,7 @@ def complete_point_cloud(point_cloud, reconstruction_mode: str, profile: str, pa
             "generated_points": 0,
         }
 
-    adapter = PoinTrAdapter()
+    adapter = _get_pointr_adapter()
     try:
         result = adapter.infer(point_cloud, profile, params)
     except Exception as exc:

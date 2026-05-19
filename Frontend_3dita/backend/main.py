@@ -12,6 +12,7 @@ from fastapi import FastAPI, Form, HTTPException, UploadFile, WebSocket, WebSock
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from completion import complete_point_cloud
 
 try:
     import open3d as o3d
@@ -704,7 +705,10 @@ async def run_reconstruction(job_id: str, model: str, params: Dict[str, Any]) ->
 
         update_status(36, "Denoising and orienting point cloud")
         await broadcast_job_update(job_id)
-        reconstruction_method = "poisson"
+        reconstruction_mode = model if model in {"geometry_only", "dl_completion"} else "geometry_only"
+        reconstruction_method = params.get("mesh_method") if isinstance(params, dict) else None
+        if reconstruction_method not in {"poisson", "ball_pivoting", "alpha_shape"}:
+            reconstruction_method = "poisson"
         profile = params.get("profile") if isinstance(params, dict) else None
         if profile not in {"hq", "balanced", "preview"}:
             profile = model if model in {"hq", "balanced", "preview"} else "balanced"
@@ -715,11 +719,21 @@ async def run_reconstruction(job_id: str, model: str, params: Dict[str, Any]) ->
             profile,
         )
 
+        update_status(54, "Completing missing geometry")
+        await broadcast_job_update(job_id)
+        reconstruction_cloud, completion_metadata = await asyncio.to_thread(
+            complete_point_cloud,
+            processed_cloud,
+            reconstruction_mode,
+            profile,
+            params,
+        )
+
         update_status(70, "Reconstructing surface mesh")
         await broadcast_job_update(job_id)
         mesh, meshing_cloud, voxel_size, resolved_method = await asyncio.to_thread(
             reconstruct_surface_mesh,
-            processed_cloud,
+            reconstruction_cloud,
             point_cloud,
             reconstruction_method,
             profile,
@@ -748,16 +762,18 @@ async def run_reconstruction(job_id: str, model: str, params: Dict[str, Any]) ->
                     **default_metadata(),
                     "before_points": before_points,
                     "processed_points": len(processed_cloud.points),
+                    "reconstruction_points": len(reconstruction_cloud.points),
                     "after_points": after_points,
                     "triangle_count": triangle_count,
                     "before_format": normalized_input_suffix.lstrip("."),
                     "after_format": "ply",
                     "profile": profile,
+                    "reconstruction_mode": reconstruction_mode,
                     "reconstruction_method": resolved_method,
+                    "completion": completion_metadata,
                     "pipeline": (
-                        "Open3D geometry reconstruction with high-fidelity preprocessing, "
-                        "adaptive density retention, Poisson meshing, color transfer, "
-                        "and lightweight cleanup"
+                        "Hybrid reconstruction with preprocessing, optional PoinTr completion, "
+                        "conservative merge, Poisson meshing, color transfer, and lightweight cleanup"
                     ),
                     "preprocess_voxel_size": round(preprocess_voxel_size, 5),
                     "voxel_size": round(voxel_size, 5),

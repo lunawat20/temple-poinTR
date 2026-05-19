@@ -4,6 +4,19 @@ import { AnimatePresence, motion } from "framer-motion";
 import { CloudUpload, X } from "lucide-react";
 import toast from "react-hot-toast";
 
+const RECONSTRUCTION_MODES = [
+  {
+    id: "geometry_only",
+    label: "Geometry Only",
+    description: "Stable Open3D reconstruction from observed temple scan geometry",
+  },
+  {
+    id: "dl_completion",
+    label: "DL Completion",
+    description: "PoinTr-assisted completion before meshing, with automatic safe fallback",
+  },
+];
+
 const QUALITY_OPTIONS = [
   {
     id: "hq",
@@ -93,6 +106,7 @@ function MandalaWatermark() {
 export default function UploadDialog({ isOpen, onClose, onSubmit }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [selectedMode, setSelectedMode] = useState(RECONSTRUCTION_MODES[0].id);
   const [selectedProfile, setSelectedProfile] = useState(QUALITY_OPTIONS[0].id);
   const [params, setParams] = useState(getDefaultParams(QUALITY_OPTIONS[0].id));
 
@@ -152,10 +166,11 @@ export default function UploadDialog({ isOpen, onClose, onSubmit }) {
     try {
       setIsSubmitting(true);
       await onSubmit(selectedFile, {
-        model: selectedProfile,
+        model: selectedMode,
         params: {
           ...params,
           profile: selectedProfile,
+          mesh_method: "poisson",
         },
       });
       setSelectedFile(null);
@@ -265,6 +280,33 @@ export default function UploadDialog({ isOpen, onClose, onSubmit }) {
               ) : null}
 
               <div className="space-y-4 rounded-xl border border-[#B8860B]/25 bg-white/5 p-4">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.25em] text-[#B8860B]/78">
+                    Reconstruction Mode
+                  </p>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {RECONSTRUCTION_MODES.map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setSelectedMode(mode.id)}
+                        className={`border px-3 py-3 text-left transition ${
+                          selectedMode === mode.id
+                            ? "border-[#FF6B35] bg-[#FF6B35]/14 text-[#FFF8F0]"
+                            : "border-[#B8860B]/25 bg-[#1A0A2E]/60 text-[#FFF8F0]/72 hover:border-[#B8860B]"
+                        }`}
+                      >
+                        <span className="block text-sm font-semibold">
+                          {mode.label}
+                        </span>
+                        <span className="mt-1 block text-xs text-[#FFF8F0]/55">
+                          {mode.description}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div>
                   <p className="text-xs uppercase tracking-[0.25em] text-[#B8860B]/78">
                     Quality Profile

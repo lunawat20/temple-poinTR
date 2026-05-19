@@ -15,11 +15,6 @@ try:
 except ImportError:  # pragma: no cover - runtime dependency
     o3d = None
 
-try:
-    import torch
-except ImportError:  # pragma: no cover - optional dependency
-    torch = None
-
 
 @dataclass
 class CompletionResult:
@@ -28,52 +23,72 @@ class CompletionResult:
 
 
 class PoinTrAdapter:
-    """Safe Phase-1 adapter around an optional local PoinTr runtime."""
+    """Adapter around an optional external PoinTr runtime.
+
+    The stable reconstruction backend should not need to import the research
+    stack directly. Instead, this adapter can invoke a separately prepared
+    PoinTr environment through a configurable Python executable.
+    """
 
     def __init__(self) -> None:
         self._availability_reason = ""
-        self._device = "cpu"
+        self._device = os.environ.get("POINTR_DEVICE", "cuda:0")
         self._input_points = int(os.environ.get("POINTR_INPUT_POINTS", "2048"))
+        self._python_bin = os.environ.get("POINTR_PYTHON_BIN", "").strip() or sys.executable
         self._repo_path = Path(os.environ.get("POINTR_REPO_PATH", "").strip()) if os.environ.get("POINTR_REPO_PATH", "").strip() else None
         self._config_path = Path(os.environ.get("POINTR_CONFIG_PATH", "").strip()) if os.environ.get("POINTR_CONFIG_PATH", "").strip() else None
         self._checkpoint_path = Path(os.environ.get("POINTR_CHECKPOINT_PATH", "").strip()) if os.environ.get("POINTR_CHECKPOINT_PATH", "").strip() else None
+        self._validated = False
+        self._inference_script: Optional[Path] = None
 
     def is_available(self) -> bool:
-        if torch is None:
-            self._availability_reason = "torch-not-installed"
+        if self._validated:
+            return self._availability_reason == ""
+
+        python_path = Path(self._python_bin)
+        if not python_path.exists():
+            self._availability_reason = "python-bin-missing"
+            self._validated = True
             return False
 
         if self._repo_path is None:
             self._availability_reason = "repo-not-configured"
+            self._validated = True
             return False
 
         if not self._repo_path.exists():
             self._availability_reason = "repo-missing"
+            self._validated = True
             return False
 
-        inference_script = self._repo_path / "tools" / "inference.py"
-        if not inference_script.exists():
+        self._inference_script = self._repo_path / "tools" / "inference.py"
+        if not self._inference_script.exists():
             self._availability_reason = "inference-script-missing"
+            self._validated = True
             return False
 
         if self._config_path is None:
             self._availability_reason = "config-not-configured"
+            self._validated = True
             return False
 
         if not self._config_path.exists():
             self._availability_reason = "config-missing"
+            self._validated = True
             return False
 
         if self._checkpoint_path is None:
             self._availability_reason = "checkpoint-not-configured"
+            self._validated = True
             return False
 
         if not self._checkpoint_path.exists():
             self._availability_reason = "checkpoint-missing"
+            self._validated = True
             return False
 
-        self._device = "cuda" if torch.cuda.is_available() else "cpu"
         self._availability_reason = ""
+        self._validated = True
         return True
 
     def availability_reason(self) -> str:
@@ -136,8 +151,8 @@ class PoinTrAdapter:
             np.save(input_path, points.astype(np.float32))
 
             command = [
-                sys.executable,
-                str(self._repo_path / "tools" / "inference.py"),
+                self._python_bin,
+                str(self._inference_script),
                 str(self._config_path),
                 str(self._checkpoint_path),
                 "--pc",
@@ -145,7 +160,7 @@ class PoinTrAdapter:
                 "--out_pc_root",
                 str(output_root),
                 "--device",
-                "cuda:0" if self._device == "cuda" else "cpu",
+                self._device,
             ]
 
             subprocess.run(
